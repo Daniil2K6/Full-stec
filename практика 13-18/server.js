@@ -64,6 +64,7 @@ function attachSocketHandlers(io) {
       }
 
       const timeoutId = setTimeout(() => {
+        io.emit('reminderFired', { id, text, reminderTime });
         const payload = JSON.stringify({
           title: 'Напоминание',
           body: text,
@@ -75,6 +76,7 @@ function attachSocketHandlers(io) {
           );
         });
         reminders.delete(id);
+        console.log(`Напоминание #${id} сработало: ${text}`);
       }, delay);
 
       reminders.set(id, { timeoutId, text, reminderTime });
@@ -112,6 +114,12 @@ app.post('/snooze', (req, res) => {
 
   const newDelay = 5 * 60 * 1000;
   const newTimeoutId = setTimeout(() => {
+    io.emit('reminderFired', {
+      id: reminderId,
+      text: reminder.text,
+      reminderTime: Date.now(),
+      snoozed: true,
+    });
     const payload = JSON.stringify({
       title: 'Напоминание (отложено)',
       body: reminder.text,
@@ -142,6 +150,16 @@ app.get('/api/health', (_req, res) => {
     subscriptions: subscriptions.length,
     reminders: reminders.size,
   });
+});
+
+app.get('/api/reminders', (_req, res) => {
+  const list = [...reminders.entries()].map(([id, r]) => ({
+    id,
+    text: r.text,
+    reminderTime: r.reminderTime,
+    firesInMs: Math.max(0, r.reminderTime - Date.now()),
+  }));
+  res.json({ count: list.length, reminders: list });
 });
 
 const certDir = path.join(__dirname, 'certs');

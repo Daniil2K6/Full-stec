@@ -22,6 +22,17 @@
       background: #4285f4; color: white; padding: 1rem;
       border-radius: 5px; z-index: 1000; box-shadow: 0 2px 8px rgba(0,0,0,.2);
     }
+    .reminder-toast {
+      position: fixed; top: 0; left: 0; right: 0;
+      background: #e65100; color: #fff; padding: 1rem 1.25rem;
+      z-index: 2000; box-shadow: 0 2px 12px rgba(0,0,0,.25);
+      font-size: 1rem; text-align: center;
+      animation: slideDown 0.3s ease-out;
+    }
+    @keyframes slideDown {
+      from { transform: translateY(-100%); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
   </style>
 </head>
 <body>
@@ -42,6 +53,6 @@
   </footer>
 
   <script src="/socket.io/socket.io.min.js"></script>
-  <script src="/app.js?v=4"></script>
+  <script src="/app.js?v=5"></script>
 </body>
 </html>

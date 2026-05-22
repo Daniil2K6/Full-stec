@@ -66,10 +66,12 @@ npm run start:https
 
 1. **Офлайн (13):** DevTools → Application → Service Workers; Network → Offline → обновить страницу.
 2. **PWA (14):** Application → Manifest; кнопка «Установить» в Chrome.
-3. **App Shell (15):** Cache Storage — `notes-app-shell-v3` и `dynamic-content-v1`.
+3. **App Shell (15):** Cache Storage — `notes-app-shell-v5` и `dynamic-content-v1`.
 4. **WebSocket (16):** две вкладки — добавить заметку → toast во второй вкладке.
 5. **Push (16–17):** «Включить уведомления» → подтвердить в диалоге браузера (нужен **Chrome/Edge**, `localhost:3001`). Статус отображается над кнопкой.
-6. **Snooze (17):** в push-уведомлении кнопка «Отложить на 5 минут».
+6. **Напоминания (17):** форма «С напоминанием» → в указанное время оранжевая полоса сверху страницы + уведомление ОС. На главной — блок «Активные напоминания».
+7. **DevTools → Application:** IndexedDB `notes-reminders-db`, Local Storage `reminders-debug`, раздел Notifications.
+8. **Snooze (17):** в push-уведомлении кнопка «Отложить на 5 минут».
 
 ```bash
 npm test   # проверка API (сервер должен быть запущен)
@@ -80,6 +82,7 @@ npm test   # проверка API (сервер должен быть запущ
 | Метод | Путь | Описание |
 |-------|------|----------|
 | GET | /api/health | статус сервера |
+| GET | /api/reminders | активные напоминания на сервере |
 | GET | /api/vapid-public-key | публичный VAPID-ключ |
 | POST | /subscribe | подписка на push |
 | POST | /unsubscribe | отписка |

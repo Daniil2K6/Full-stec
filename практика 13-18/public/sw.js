@@ -1,4 +1,4 @@
-const CACHE_NAME = 'notes-app-shell-v4';
+const CACHE_NAME = 'notes-app-shell-v5';
 const DYNAMIC_CACHE_NAME = 'dynamic-content-v1';
 
 const ASSETS = [
@@ -86,6 +86,20 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(event.request).then((response) => response || fetch(event.request))
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SHOW_REMINDER') {
+    const { title, body, reminderId } = event.data;
+    const promise = self.registration.showNotification(title || 'Напоминание', {
+      body,
+      icon: '/icons/favicon-128x128.png',
+      badge: '/icons/favicon-48x48.png',
+      tag: `reminder-${reminderId}`,
+      data: { reminderId },
+    });
+    if (event.waitUntil) event.waitUntil(promise);
+  }
 });
 
 self.addEventListener('push', (event) => {

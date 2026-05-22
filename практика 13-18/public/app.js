@@ -8,8 +8,228 @@ const pushStatusEl = document.getElementById('push-status');
 const API_BASE = window.location.origin;
 const socket = io(API_BASE);
 
+const REMINDER_DB = 'notes-reminders-db';
+const REMINDER_STORE = 'scheduled';
+const DEBUG_LS_KEY = 'reminders-debug';
+
 let vapidPublicKey = '';
 let swRegistration = null;
+const clientTimers = new Map();
+const recentlyFiredIds = new Set();
+
+// ——— IndexedDB (видно в DevTools → Application → IndexedDB) ———
+
+function openReminderDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(REMINDER_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(REMINDER_STORE)) {
+        db.createObjectStore(REMINDER_STORE, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbPutReminder(record) {
+  const db = await openReminderDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(REMINDER_STORE, 'readwrite');
+    tx.objectStore(REMINDER_STORE).put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function dbGetAllReminders() {
+  const db = await openReminderDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(REMINDER_STORE, 'readonly');
+    const req = tx.objectStore(REMINDER_STORE).getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbDeleteReminder(id) {
+  const db = await openReminderDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(REMINDER_STORE, 'readwrite');
+    tx.objectStore(REMINDER_STORE).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function updateDebugStorage(payload) {
+  localStorage.setItem(
+    DEBUG_LS_KEY,
+    JSON.stringify({ ...payload, updatedAt: new Date().toISOString() })
+  );
+}
+
+// ——— UI: toast и панель напоминаний ———
+
+function showReminderToast(text, title = 'Напоминание') {
+  const existing = document.querySelector('.reminder-toast');
+  if (existing) existing.remove();
+
+  const toast = document.createElement('div');
+  toast.className = 'reminder-toast';
+  toast.setAttribute('role', 'alert');
+  toast.innerHTML = `<strong>${title}:</strong> ${text}`;
+  document.body.prepend(toast);
+  setTimeout(() => toast.remove(), 8000);
+}
+
+async function showBrowserNotification(title, body, reminderId) {
+  if (Notification.permission !== 'granted') return;
+
+  try {
+    const reg = await getServiceWorkerRegistration();
+    await reg.showNotification(title, {
+      body,
+      icon: '/icons/favicon-128x128.png',
+      badge: '/icons/favicon-48x48.png',
+      tag: `reminder-${reminderId}`,
+      data: { reminderId },
+      requireInteraction: true,
+    });
+  } catch {
+    new Notification(title, { body, icon: '/icons/favicon-128x128.png', tag: `reminder-${reminderId}` });
+  }
+}
+
+async function updateRemindersPanel() {
+  const summary = document.getElementById('reminders-summary');
+  const listEl = document.getElementById('active-reminders-list');
+  if (!summary || !listEl) return;
+
+  const records = (await dbGetAllReminders()).filter((r) => r.status === 'pending');
+  const now = Date.now();
+
+  if (records.length === 0) {
+    summary.textContent = 'Нет запланированных напоминаний';
+    listEl.innerHTML = '';
+    return;
+  }
+
+  summary.textContent = `Запланировано: ${records.length} (таймеры активны)`;
+  listEl.innerHTML = records
+    .sort((a, b) => a.reminderTime - b.reminderTime)
+    .map((r) => {
+      const sec = Math.max(0, Math.round((r.reminderTime - now) / 1000));
+      const when = new Date(r.reminderTime).toLocaleString();
+      return `<li class="card" style="margin-bottom:0.35rem;padding:0.4rem;">
+        <strong>${r.text}</strong><br>
+        <small>${when} · через ${sec} сек · id ${r.id}</small>
+      </li>`;
+    })
+    .join('');
+}
+
+// ——— Планирование напоминаний ———
+
+async function fireReminder(reminder, source = 'client') {
+  const { id, text } = reminder;
+
+  if (recentlyFiredIds.has(id)) return;
+  recentlyFiredIds.add(id);
+  setTimeout(() => recentlyFiredIds.delete(id), 10000);
+
+  if (clientTimers.has(id)) {
+    clearTimeout(clientTimers.get(id));
+    clientTimers.delete(id);
+  }
+
+  await dbPutReminder({
+    id,
+    text,
+    reminderTime: reminder.reminderTime,
+    status: 'fired',
+    firedAt: Date.now(),
+    source,
+  });
+
+  updateDebugStorage({
+    lastFired: { id, text, at: Date.now(), source },
+    pendingCount: (await dbGetAllReminders()).filter((r) => r.status === 'pending').length,
+    status: 'reminders-working',
+  });
+
+  showReminderToast(text);
+  await showBrowserNotification('Напоминание', text, id);
+  await updateRemindersPanel();
+
+  console.log('[Reminders] Сработало:', text, `(источник: ${source})`);
+}
+
+async function scheduleReminder(reminder, { notifyServer = true } = {}) {
+  const { id, text, reminderTime } = reminder;
+  const delay = reminderTime - Date.now();
+  if (delay <= 0) return;
+
+  if (clientTimers.has(id)) {
+    clearTimeout(clientTimers.get(id));
+  }
+
+  await dbPutReminder({
+    id,
+    text,
+    reminderTime,
+    status: 'pending',
+    scheduledAt: Date.now(),
+  });
+
+  const timeoutId = setTimeout(() => {
+    fireReminder(reminder, 'client-timer');
+  }, delay);
+
+  clientTimers.set(id, timeoutId);
+
+  const pending = (await dbGetAllReminders()).filter((r) => r.status === 'pending');
+  updateDebugStorage({
+    lastScheduled: { id, text, reminderTime, delayMs: delay },
+    pendingCount: pending.length,
+    status: 'reminders-scheduled',
+  });
+
+  if (notifyServer) {
+    socket.emit('newReminder', { id, text, reminderTime });
+  }
+
+  await updateRemindersPanel();
+  console.log(`[Reminders] Запланировано #${id} через ${Math.round(delay / 1000)} сек:`, text);
+}
+
+async function restoreAllReminders() {
+  const existing = await dbGetAllReminders();
+  const pendingInDb = new Set(
+    existing.filter((r) => r.status === 'pending').map((r) => r.id)
+  );
+  const notes = JSON.parse(localStorage.getItem('notes') || '[]');
+
+  for (const note of notes) {
+    if (!note.reminder || note.reminder <= Date.now()) continue;
+    await scheduleReminder(
+      { id: note.id, text: note.text, reminderTime: note.reminder },
+      { notifyServer: !pendingInDb.has(note.id) }
+    );
+  }
+  await updateRemindersPanel();
+}
+
+async function ensureNotificationPermission() {
+  if (!('Notification' in window)) return false;
+  if (Notification.permission === 'granted') return true;
+  if (Notification.permission === 'denied') return false;
+  const result = await Notification.requestPermission();
+  return result === 'granted';
+}
+
+// ——— Заметки ———
 
 function setPushStatus(message, isError = false) {
   if (!pushStatusEl) return;
@@ -59,6 +279,10 @@ function initNotes() {
   const reminderTime = document.getElementById('reminder-time');
   const list = document.getElementById('notes-list');
 
+  const minLocal = new Date(Date.now() + 60 * 1000);
+  minLocal.setSeconds(0, 0);
+  reminderTime.min = minLocal.toISOString().slice(0, 16);
+
   function loadNotes() {
     const notes = JSON.parse(localStorage.getItem('notes') || '[]');
     list.innerHTML = notes
@@ -66,14 +290,15 @@ function initNotes() {
         let reminderInfo = '';
         if (note.reminder) {
           const date = new Date(note.reminder);
-          reminderInfo = `<br><small>Напоминание: ${date.toLocaleString()}</small>`;
+          const pending = date > Date.now();
+          reminderInfo = `<br><small>Напоминание: ${date.toLocaleString()}${pending ? ' (ожидает)' : ' (сработало)'}</small>`;
         }
         return `<li class="card" style="margin-bottom: 0.5rem; padding: 0.5rem;">${note.text}${reminderInfo}</li>`;
       })
       .join('');
   }
 
-  function addNote(text, reminderTimestamp = null) {
+  async function addNote(text, reminderTimestamp = null) {
     const notes = JSON.parse(localStorage.getItem('notes') || '[]');
     const newNote = { id: Date.now(), text, reminder: reminderTimestamp };
     notes.push(newNote);
@@ -81,7 +306,7 @@ function initNotes() {
     loadNotes();
 
     if (reminderTimestamp) {
-      socket.emit('newReminder', {
+      await scheduleReminder({
         id: newNote.id,
         text,
         reminderTime: reminderTimestamp,
@@ -100,24 +325,37 @@ function initNotes() {
     }
   });
 
-  reminderForm.addEventListener('submit', (e) => {
+  reminderForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = reminderText.value.trim();
     const datetime = reminderTime.value;
-    if (text && datetime) {
-      const timestamp = new Date(datetime).getTime();
-      if (timestamp > Date.now()) {
-        addNote(text, timestamp);
-        reminderText.value = '';
-        reminderTime.value = '';
-      } else {
-        alert('Дата напоминания должна быть в будущем');
-      }
+    if (!text || !datetime) return;
+
+    const timestamp = new Date(datetime).getTime();
+    if (timestamp <= Date.now()) {
+      alert('Дата напоминания должна быть в будущем (минимум через 1 минуту)');
+      return;
     }
+
+    const granted = await ensureNotificationPermission();
+    if (!granted) {
+      const ok = confirm(
+        'Без разрешения уведомлений напоминание покажется только на странице. Разрешить сейчас?'
+      );
+      if (ok) await ensureNotificationPermission();
+    }
+
+    await addNote(text, timestamp);
+    reminderText.value = '';
+    reminderTime.value = '';
+    setPushStatus('Напоминание запланировано. Сработает в указанное время.');
   });
 
   loadNotes();
+  updateRemindersPanel();
 }
+
+// ——— Push ———
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -208,9 +446,9 @@ async function refreshPushUi() {
     const subscription = await registration.pushManager.getSubscription();
     setPushButtons(!!subscription);
     if (subscription) {
-      setPushStatus('Уведомления включены');
+      setPushStatus('Уведомления включены (push + напоминания на странице)');
     } else {
-      setPushStatus('Нажмите кнопку, чтобы включить push-уведомления');
+      setPushStatus('Включите уведомления для push. Напоминания на странице работают и без push.');
     }
   } catch (err) {
     setPushStatus(`Ошибка Service Worker: ${err.message}`, true);
@@ -251,7 +489,7 @@ async function handleDisablePush() {
   try {
     await unsubscribeFromPush();
     setPushButtons(false);
-    setPushStatus('Уведомления отключены');
+    setPushStatus('Push отключён. Напоминания на странице всё ещё работают.');
   } catch (err) {
     console.error('Push unsubscribe error:', err);
     setPushStatus(err.message || 'Не удалось отключить уведомления', true);
@@ -274,5 +512,26 @@ socket.on('taskAdded', (task) => {
   setTimeout(() => notification.remove(), 3000);
 });
 
+socket.on('reminderFired', (payload) => {
+  fireReminder(
+    {
+      id: payload.id,
+      text: payload.text,
+      reminderTime: payload.reminderTime || Date.now(),
+    },
+    payload.snoozed ? 'server-snooze' : 'server'
+  );
+});
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    if (event.data?.type === 'REMINDER_FIRED') {
+      showReminderToast(event.data.text, event.data.title || 'Напоминание');
+    }
+  });
+}
+
 initPushControls();
 loadContent('home');
+restoreAllReminders();
+updateDebugStorage({ status: 'reminders-initialized', pendingCount: 0 });

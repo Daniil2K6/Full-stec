@@ -43,6 +43,9 @@ async function run() {
   const manifest = await request('GET', '/manifest.json');
   console.log('GET /manifest.json', manifest.status, manifest.body?.name);
 
+  const reminders = await request('GET', '/api/reminders');
+  console.log('GET /api/reminders', reminders.status, reminders.body?.count);
+
   if (health.status === 200 && manifest.status === 200) {
     console.log('\nAll checks passed.');
     process.exit(0);

@@ -11,6 +11,15 @@
     <button class="col-3 button success" type="submit">С напоминанием</button>
   </form>
 
+  <section id="reminders-panel" style="margin-top: 1.5rem; padding: 0.75rem; background: #f5f5f5; border-radius: 6px;">
+    <h3 class="is-center" style="font-size: 1rem; margin-bottom: 0.5rem;">Активные напоминания</h3>
+    <p id="reminders-summary" class="is-center" style="font-size: 0.9rem; color: #555;">Загрузка…</p>
+    <ul id="active-reminders-list" style="list-style: none; padding-left: 0; font-size: 0.85rem;"></ul>
+    <p class="is-center" style="font-size: 0.8rem; color: #888; margin-top: 0.5rem;">
+      DevTools → Application → IndexedDB → <code>notes-reminders-db</code>
+    </p>
+  </section>
+
   <h2 class="is-center" style="margin-top: 2rem;">Список заметок</h2>
   <ul id="notes-list" style="list-style: none; padding-left: 0;"></ul>
 </div>
