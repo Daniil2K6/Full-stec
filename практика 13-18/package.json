@@ -1,0 +1,20 @@
+{
+  "name": "practice-13-18",
+  "version": "1.0.0",
+  "description": "PWA заметки: Service Worker, Manifest, App Shell, WebSocket, Push",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "start:https": "node server.js --https",
+    "generate-icons": "node scripts/generate-icons.js",
+    "test": "node scripts/test-api.js"
+  },
+  "keywords": ["pwa", "service-worker", "websocket", "push"],
+  "license": "MIT",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1",
+    "web-push": "^3.6.7"
+  }
+}
